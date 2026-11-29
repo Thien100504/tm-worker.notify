@@ -1,0 +1,42 @@
+name: Renovate
+
+# Dependency update PRs (see .github/renovate.json5). Runs only once the
+# RENOVATE_TOKEN secret exists: a fine-grained token for this repository with
+# Contents, Pull requests, Issues and Workflows read/write (PRs opened with the
+# built-in GITHUB_TOKEN would not trigger CI, so nothing could be automerged).
+on:
+  schedule:
+    # Sunday 22:00 UTC = Monday 05:00 in Vietnam
+    - cron: "0 22 * * 0"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check for the token
+        id: token
+        env:
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        run: |
+          if [ -n "$RENOVATE_TOKEN" ]; then echo "set=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::RENOVATE_TOKEN is not set; skipping Renovate"; echo "set=false" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.token.outputs.set == 'true'
+        uses: renovatebot/github-action@acdd6bda8b035c99ce59d5675816af2aa65a1774 # v46.3.14
+        with:
+          token: ${{ secrets.RENOVATE_TOKEN }}
+          # the CLI image is pinned as well; Renovate updates this line too
+          renovate-version: 44.257.9
+        env:
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: required
+          LOG_LEVEL: info

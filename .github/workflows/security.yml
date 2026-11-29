@@ -1,0 +1,116 @@
+name: Security
+
+# Why each tool, and what was not chosen: reports/2026-11-27-github-fixes.md (section 6)
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+  schedule:
+    # Mondays 03:17 UTC: new advisories also affect code that did not change
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: Secrets (TruffleHog)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The action picks the commits of the push / PR itself; schedules scan everything
+      - uses: trufflesecurity/trufflehog@d232362a64a09a9e7d58267b8f5acef00ae90e23 # v3.100.0
+        with:
+          # the CLI image is pinned too (the action defaults to "latest")
+          version: 3.100.0
+          # verified = the key works right now; unknown = could not be checked
+          extra_args: --results=verified,unknown
+
+  # Pull requests: only vulnerabilities the PR itself introduces fail it
+  dependencies-pr:
+    name: Dependencies (OSV-Scanner)
+    if: github.event_name == 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+
+  # Pushes and the weekly run: every known vulnerability in the lockfiles
+  dependencies:
+    name: Dependencies (OSV-Scanner)
+    if: github.event_name != 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+
+  code:
+    name: Code (CodeQL)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          languages: python
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          category: /language:python
+
+  workflows:
+    name: Workflows (zizmor)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@bd12b495c90993a4301c73398142281a61499af3 # v0.9.0
+        with:
+          version: 1.33.0
+          # fail the job on findings instead of only uploading them
+          advanced-security: false
+          annotations: true
+
+  # The OS packages of the image the server runs (base image, apt packages).
+  # Report only: base images often carry CVEs without a fix yet.
+  image:
+    name: Image (OSV-Scanner, report only)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build the image (amd64, not pushed)
+        run: |
+          docker build -f docker/Dockerfile -t scan-target .
+          docker save scan-target -o image.tar
+      - uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        continue-on-error: true
+        with:
+          scan-args: |-
+            scan
+            image
+            --archive
+            ./image.tar

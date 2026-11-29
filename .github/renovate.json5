@@ -1,0 +1,51 @@
+// Renovate: dependency update PRs. Why Renovate, and the rest of the
+// security setup: reports/2026-11-27-github-fixes.md (section 6).
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: [
+    'config:recommended',
+    // keep GitHub Actions pinned to commit SHAs (with the version as a comment)
+    'helpers:pinGitHubActionDigestsToSemver',
+  ],
+  baseBranchPatterns: ['develop'],
+  timezone: 'Asia/Ho_Chi_Minh',
+  schedule: ['before 6am on monday'],
+  // A new release waits 7 days: most malicious versions are caught and pulled by then
+  minimumReleaseAge: '7 days',
+  internalChecksFilter: 'strict',
+  prConcurrentLimit: 5,
+  labels: ['dependencies'],
+  dependencyDashboard: { enabled: true },
+  // Security fixes do not wait for the schedule
+  osvVulnerabilityAlerts: true,
+  vulnerabilityAlerts: {
+    labels: ['security'],
+    schedule: ['at any time'],
+  },
+  // Refresh the lockfile once a month (new patch versions of indirect dependencies)
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: ['before 6am on the first day of the month'],
+  },
+  // requirements.in -> requirements.txt (exact versions + hashes, uv pip compile)
+  'pip-compile': {
+    managerFilePatterns: ['/(^|/)requirements\\.txt$/'],
+  },
+  pip_requirements: {
+    // the direct dependencies live in requirements.in; requirements.txt is generated
+    managerFilePatterns: ['/(^|/)requirements\\.in$/'],
+  },
+  packageRules: [
+    {
+      // minor / patch updates of stable packages: one PR, merged once CI is green
+      matchUpdateTypes: ['minor', 'patch', 'pin', 'digest'],
+      matchCurrentVersion: '!/^v?0\\./',
+      groupName: 'non-major dependencies',
+      automerge: true,
+    },
+    {
+      matchManagers: ['github-actions'],
+      groupName: 'GitHub Actions',
+    },
+  ],
+}
