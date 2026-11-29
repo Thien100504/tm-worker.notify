@@ -109,7 +109,9 @@ jobs:
       - id: ref
         env:
           ARCH: ${{ matrix.arch }}
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:build-${GITHUB_SHA}-${ARCH}" >> "$GITHUB_OUTPUT"
+        # per run, not per commit: a release pushes main and its tag at the same commit,
+        # and the two runs must not overwrite each other's images (or version labels)
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:build-${GITHUB_RUN_ID}-${ARCH}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -149,7 +151,7 @@ jobs:
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          src="ghcr.io/${GITHUB_REPOSITORY,,}:build-${GITHUB_SHA}"
+          src="ghcr.io/${GITHUB_REPOSITORY,,}:build-${GITHUB_RUN_ID}"
           args=()
           while read -r tag; do [ -n "$tag" ] && args+=(-t "$tag"); done <<< "$TAGS"
           docker buildx imagetools create "${args[@]}" "$src-amd64" "$src-arm64"
