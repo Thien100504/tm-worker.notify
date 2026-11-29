@@ -5,6 +5,8 @@ Exposes notification queries as REST endpoints, called by portal-api.
 This makes worker.notify the single owner of notification data.
 
 Endpoints:
+  GET  /internal/email/status                       is SMTP configured?
+  POST /internal/send-email                         send one email portal-api wrote
   GET  /notifications?user_id=...&limit=50&offset=0
   GET  /notifications/unread-count?user_id=...
   PATCH /notifications/{id}/read?user_id=...
@@ -18,13 +20,15 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, model_validator
+from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, func, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from database import get_db
 from models.notification import Notification
+from senders.email_sender import EmailSender
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +51,37 @@ if not settings.INTERNAL_API_TOKEN:
 
 app = FastAPI(title="Notification Service API", version="1.0.0")
 INTERNAL = [Depends(require_internal_token)]
+
+# This service owns the SMTP settings; portal-api asks it to send emails
+_email = EmailSender()
+
+
+class EmailIn(BaseModel):
+    to: str = Field(..., min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
+    subject: str = Field(..., min_length=1, max_length=200)
+    html: str = Field(..., min_length=1, max_length=50_000)
+    text: str = Field(..., min_length=1, max_length=20_000)
+
+
+@app.get("/internal/email/status", dependencies=INTERNAL)
+async def email_status():
+    """Whether emails can be sent (SMTP configured), so the web page can offer
+    features that need it, such as resetting a forgotten password."""
+    return {"configured": _email.configured}
+
+
+@app.post("/internal/send-email", dependencies=INTERNAL)
+async def send_email(body: EmailIn):
+    """Send one email written by portal-api. 503 without SMTP, 502 when it fails."""
+    if not _email.configured:
+        raise HTTPException(status_code=503, detail="email.not_configured")
+    # smtplib blocks (and retries with sleeps): keep it off the event loop
+    sent = await run_in_threadpool(
+        _email.send_direct, body.to, body.subject, body.html, body.text
+    )
+    if not sent:
+        raise HTTPException(status_code=502, detail="email.send_failed")
+    return {"sent": True}
 
 
 class NotificationResponse(BaseModel):
