@@ -1,0 +1,19 @@
+# Direct dependencies (minimum versions). requirements.txt is generated from this file
+# with exact, hashed versions; after editing it, regenerate requirements.txt:
+#   uv pip compile requirements.in --python-version 3.11 --universal --generate-hashes -o requirements.txt
+# (ruff is a dev tool: CI installs its own pinned version)
+pika>=1.3.2
+asyncpg>=0.29.0
+sqlalchemy>=2.0.25
+aiosmtplib>=3.0.1
+python-telegram-bot>=20.7
+redis>=5.0.1
+python-dotenv>=1.0.0
+psycopg2-binary>=2.9.9
+pydantic>=2.5.3
+pydantic-settings>=2.1.0
+Jinja2>=3.1.3
+fastapi>=0.109.0
+uvicorn>=0.27.0
+greenlet>=3.0.0
+requests>=2.31.0
