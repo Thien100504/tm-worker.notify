@@ -194,6 +194,21 @@ class EmailSender:
         )
         return False
 
+    @property
+    def configured(self) -> bool:
+        return bool(self._host)
+
+    def send_direct(
+        self, to_email: str, subject: str, body_html: str, body_text: str
+    ) -> bool:
+        """Send one ready-made email (e.g. a password reset link from portal-api).
+        Returns False when SMTP is not configured or sending failed."""
+        if not self._host:
+            return False
+        return self._send_with_retry(
+            self._build_email(to_email, subject, body_html, body_text)
+        )
+
     def send(self, message: dict[str, Any]) -> None:
         """Send a notification via email."""
         if not self._host:
