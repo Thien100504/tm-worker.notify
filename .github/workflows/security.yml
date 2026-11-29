@@ -2,9 +2,9 @@ name: Security
 
 # Why each tool, and what was not chosen: reports/2026-11-27-github-fixes.md (section 6)
 on:
-  pull_request:
-  push:
-    branches: [develop, main]
+  # Pull requests and pushes run it from ci.yml, which builds images only once
+  # it passes; on its own it runs every Monday (below), release or not
+  workflow_call:
   schedule:
     # Mondays 03:17 UTC: new advisories also affect code that did not change
     - cron: "17 3 * * 1"
@@ -13,7 +13,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: security-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
