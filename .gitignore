@@ -96,3 +96,4 @@ etc/config/telegram.yml
 # Local Debug & Test Scripts
 # ─────────────────────────────────────────────
 test_*.py
+tests/.heartbeat

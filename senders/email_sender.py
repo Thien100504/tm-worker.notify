@@ -15,6 +15,7 @@ from email.mime.text import MIMEText
 from typing import Any
 
 from config import settings
+from senders.errors import DeliveryError
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ class EmailSender:
         self._from_email = settings.SMTP_FROM_EMAIL
         self._from_name = settings.SMTP_FROM_NAME
         self._max_retries = settings.EMAIL_MAX_RETRIES
+        self.last_failure_permanent = False
 
         if self._host:
             logger.info(
@@ -140,6 +142,7 @@ class EmailSender:
 
         Retry schedule: 2 retries with 5s and 10s backoff.
         """
+        self.last_failure_permanent = False
         for attempt in range(self._max_retries + 1):
             try:
                 with smtplib.SMTP(self._host, self._port, timeout=30) as server:
@@ -165,6 +168,7 @@ class EmailSender:
             ) as e:
                 # Wrong credentials or rejected recipient: retrying will not help
                 logger.error("Email not sent to %s: %s", msg["To"], type(e).__name__)
+                self.last_failure_permanent = True
                 return False
             except smtplib.SMTPException as e:
                 logger.warning(
@@ -228,4 +232,6 @@ class EmailSender:
         body_text = self._format_text(message)
 
         msg = self._build_email(to_email, subject, body_html, body_text)
-        self._send_with_retry(msg)
+        if not self._send_with_retry(msg):
+            # the consumer retries it later, or dead-letters it when permanent
+            raise DeliveryError("email not sent", permanent=self.last_failure_permanent)

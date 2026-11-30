@@ -32,9 +32,11 @@ RUN addgroup --system appgroup && \
     adduser --system --ingroup appgroup appuser
 USER appuser
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
-    CMD python -c "import sys; sys.exit(0)"
+# Health check: the consumer is connected to RabbitMQ (fresh heartbeat) and the
+# HTTP API answers (healthcheck.py; NOTIFY_MODE says which parts run)
+ENV NOTIFY_MODE=all
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD python healthcheck.py
 
 # Run the service
 CMD ["python", "main.py"]

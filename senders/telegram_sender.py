@@ -15,6 +15,7 @@ import requests
 from jinja2 import Environment, FileSystemLoader
 from jinja2.exceptions import TemplateNotFound
 
+from senders.errors import DeliveryError
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,7 @@ class TelegramSender:
         self._bot_token = settings.TELEGRAM_BOT_TOKEN
         self._max_retries = settings.TELEGRAM_MAX_RETRIES
         self._backoff_base = settings.TELEGRAM_RETRY_BACKOFF_BASE
+        self.last_failure_permanent = False
         self._api_base = f"https://api.telegram.org/bot{self._bot_token}"
 
         if self._bot_token:
@@ -91,6 +93,7 @@ class TelegramSender:
         Send message to Telegram with exponential backoff retry.
         Supports message_thread_id for Topics.
         """
+        self.last_failure_permanent = False
         for attempt in range(self._max_retries + 1):
             try:
                 payload = {
@@ -142,6 +145,7 @@ class TelegramSender:
                         response.status_code,
                         response.text[:200],
                     )
+                    self.last_failure_permanent = True
                     return False
 
                 logger.warning(
@@ -190,6 +194,10 @@ class TelegramSender:
 
         thread_id = message.get("telegram_thread_id")
         text = self._format_message(message)
-        self._send_with_retry(
+        sent = self._send_with_retry(
             str(chat_id), text, thread_id=str(thread_id) if thread_id else None
         )
+        if not sent:
+            raise DeliveryError(
+                "telegram message not sent", permanent=self.last_failure_permanent
+            )
