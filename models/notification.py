@@ -15,7 +15,7 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase
 
 
@@ -59,7 +59,7 @@ class Notification(Base):
         comment="Notification body/message",
     )
     event_data = Column(
-        JSON,
+        JSONB,
         nullable=True,
         comment="Additional event data as JSON",
     )
@@ -79,6 +79,7 @@ class Notification(Base):
     project_id = Column(
         UUID(as_uuid=True),
         nullable=True,
+        index=True,
     )
     is_read = Column(
         Boolean,

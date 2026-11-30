@@ -2,9 +2,11 @@
 Notification Service HTTP API.
 
 Exposes notification queries as REST endpoints, called by portal-api.
-This makes worker.notify the single owner of notification data.
+This makes worker.notify the single owner of notification data: they live in
+its own database (DATABASE_URL), whose schema it migrates itself (Alembic).
 
 Endpoints:
+  DELETE /internal/notifications?user_id=|project_id=  cleanup after a deletion
   GET  /internal/email/status                       is SMTP configured?
   POST /internal/send-email                         send one email portal-api wrote
   GET  /notifications?user_id=...&limit=50&offset=0
@@ -22,7 +24,7 @@ from typing import List, Optional
 from fastapi import FastAPI, Depends, Header, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select, func, update as sa_update
+from sqlalchemy import delete, select, func, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
@@ -61,6 +63,25 @@ class EmailIn(BaseModel):
     subject: str = Field(..., min_length=1, max_length=200)
     html: str = Field(..., min_length=1, max_length=50_000)
     text: str = Field(..., min_length=1, max_length=20_000)
+
+
+@app.delete("/internal/notifications", dependencies=INTERNAL)
+async def delete_notifications(
+    user_id: Optional[uuid.UUID] = Query(default=None),
+    project_id: Optional[uuid.UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete the notifications of a deleted user or project. This replaces the
+    foreign keys that cascaded when the table lived in portal-api's database."""
+    if user_id is None and project_id is None:
+        raise HTTPException(status_code=422, detail="notification.filter_required")
+    query = delete(Notification)
+    if user_id is not None:
+        query = query.where(Notification.user_id == user_id)
+    if project_id is not None:
+        query = query.where(Notification.project_id == project_id)
+    result = await db.execute(query)
+    return {"deleted": result.rowcount or 0}
 
 
 @app.get("/internal/email/status", dependencies=INTERNAL)

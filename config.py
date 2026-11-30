@@ -4,7 +4,7 @@ Loads settings from environment variables with sensible defaults.
 """
 
 from pydantic_settings import BaseSettings
-from pydantic import Field
+from pydantic import Field, model_validator
 
 
 class Settings(BaseSettings):
@@ -68,6 +68,20 @@ class Settings(BaseSettings):
     )
 
     # ─────────────────────────────────────────────
+    # Delivery retries and health
+    # ─────────────────────────────────────────────
+    RETRY_DELAYS: list[int] = Field(
+        default=[10, 60, 300],
+        description="Seconds a failed delivery waits before each retry, then dead-letter",
+    )
+    HEARTBEAT_FILE: str = Field(default="/tmp/notify-heartbeat")
+    HEARTBEAT_SECONDS: int = Field(default=30)
+    HEARTBEAT_MAX_AGE: int = Field(
+        default=120,
+        description="An older heartbeat means the consumer is not connected",
+    )
+
+    # ─────────────────────────────────────────────
     # Telegram
     # ─────────────────────────────────────────────
     TELEGRAM_BOT_TOKEN: str = Field(
@@ -107,6 +121,15 @@ class Settings(BaseSettings):
         default="http://localhost:3000",
         description="Base URL of the frontend application",
     )
+
+    @model_validator(mode="after")
+    def _production_needs_a_token(self):
+        """In production the internal API must not accept anyone: refuse to start."""
+        if self.ENVIRONMENT == "production" and len(self.INTERNAL_API_TOKEN) < 24:
+            raise ValueError(
+                "INTERNAL_API_TOKEN must be set (24+ characters) when ENVIRONMENT=production"
+            )
+        return self
 
     class Config:
         env_file = ".env"
