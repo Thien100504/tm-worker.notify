@@ -15,6 +15,7 @@ import redis
 from config import settings
 from database import SyncSessionLocal
 from models.notification import Notification
+from senders.errors import DeliveryError
 
 logger = logging.getLogger(__name__)
 
@@ -30,10 +31,20 @@ class InAppSender:
         logger.info("InAppSender initialized.")
 
     def _generate_dedup_key(self, message: dict[str, Any]) -> str:
+        """Same event, user, entity AND content: a different notification about the
+        same task (e.g. two different updates within the window) is not a duplicate."""
         data = message.get("data", message)
         entity_id = data.get("task_id") or data.get("project_id") or data.get("id", "")
-        dedup_data = f"{message.get('event')}:{message.get('user_id')}:{entity_id}"
-        hash_value = hashlib.md5(dedup_data.encode()).hexdigest()
+        content = {
+            k: v
+            for k, v in data.items()
+            if k not in ("correlation_id", "channels", "telegram_chat_id", "email")
+        }
+        dedup_data = (
+            f"{message.get('event')}:{message.get('user_id')}:{entity_id}:"
+            + json.dumps(content, sort_keys=True, default=str)
+        )
+        hash_value = hashlib.sha256(dedup_data.encode()).hexdigest()
         return f"notif:dedup:{hash_value}"
 
     def send(self, message: dict[str, Any]) -> None:
@@ -100,7 +111,14 @@ class InAppSender:
                 )
         except Exception as e:
             logger.error("Failed to save notification to DB: %s", e)
-            raise
+            # not saved: forget the dedup key so the retry is not taken for a duplicate
+            try:
+                self._redis.delete(dedup_key)
+            except Exception:
+                pass
+            raise DeliveryError(
+                f"in-app notification not saved: {type(e).__name__}"
+            ) from e
 
         try:
             channel = f"notifications:{user_id}"
