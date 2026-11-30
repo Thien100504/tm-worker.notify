@@ -118,8 +118,13 @@ def _session(fail=False):
     return session
 
 
-NOTE = {"event": "task.updated", "user_id": "11111111-1111-1111-1111-111111111111",
-        "task_id": "t-1", "title_key": "notif.task_updated", "title_params": {"field": "status"}}
+NOTE = {
+    "event": "task.updated",
+    "user_id": "11111111-1111-1111-1111-111111111111",
+    "task_id": "t-1",
+    "title_key": "notif.task_updated",
+    "title_params": {"field": "status"},
+}
 
 
 def test_inapp_saved_and_pushed():
@@ -149,7 +154,9 @@ def test_a_different_update_of_the_same_task_is_not_a_duplicate():
 
 def test_not_saved_means_not_marked_as_sent():
     s = _inapp()
-    with patch("senders.inapp_sender.SyncSessionLocal", return_value=_session(fail=True)):
+    with patch(
+        "senders.inapp_sender.SyncSessionLocal", return_value=_session(fail=True)
+    ):
         with pytest.raises(DeliveryError) as exc:
             s.send(NOTE)
     assert exc.value.permanent is False

@@ -23,9 +23,11 @@ class FakeSender:
 
 
 def _consumer(**senders):
-    with patch("consumers.notification_consumer.InAppSender"), patch(
-        "consumers.notification_consumer.EmailSender"
-    ), patch("consumers.notification_consumer.TelegramSender"):
+    with (
+        patch("consumers.notification_consumer.InAppSender"),
+        patch("consumers.notification_consumer.EmailSender"),
+        patch("consumers.notification_consumer.TelegramSender"),
+    ):
         c = NotificationConsumer("notification_queue", ["inapp", "email", "telegram"])
     c._sender_map = senders
     c._channel = MagicMock()
@@ -140,7 +142,9 @@ def test_channels_this_consumer_does_not_handle_are_acknowledged():
 def test_connect_declares_retry_and_dead_letter_queues():
     c = _consumer()
     conn = MagicMock()
-    with patch("consumers.notification_consumer.pika.BlockingConnection", return_value=conn):
+    with patch(
+        "consumers.notification_consumer.pika.BlockingConnection", return_value=conn
+    ):
         c._connect()
     channel = conn.channel.return_value
     declared = {
@@ -164,4 +168,6 @@ def test_heartbeat_is_written_and_rescheduled(tmp_path):
     with patch.object(settings, "HEARTBEAT_FILE", str(beat)):
         c._beat()
     assert float(beat.read_text()) > 0
-    c._connection.call_later.assert_called_once_with(settings.HEARTBEAT_SECONDS, c._beat)
+    c._connection.call_later.assert_called_once_with(
+        settings.HEARTBEAT_SECONDS, c._beat
+    )

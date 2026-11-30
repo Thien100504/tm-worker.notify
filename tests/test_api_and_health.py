@@ -3,7 +3,7 @@
 import time
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -42,7 +42,12 @@ def client():
 def test_internal_routes_need_the_token(client):
     c, _ = client
     assert c.get("/internal/email/status").status_code == 401
-    assert c.get("/internal/email/status", headers={"X-Internal-Token": "wrong"}).status_code == 401
+    assert (
+        c.get(
+            "/internal/email/status", headers={"X-Internal-Token": "wrong"}
+        ).status_code
+        == 401
+    )
 
 
 def test_delete_notifications_of_a_user_or_project(client):
@@ -63,17 +68,30 @@ def test_delete_without_a_filter_is_refused(client):
 
 def test_send_email(client):
     c, _ = client
-    assert c.get("/internal/email/status", headers=TOKEN).json() == {"configured": False}
+    assert c.get("/internal/email/status", headers=TOKEN).json() == {
+        "configured": False
+    }
     assert c.post("/internal/send-email", json=MAIL, headers=TOKEN).status_code == 503
-    assert c.post("/internal/send-email", json={**MAIL, "to": "nope"}, headers=TOKEN).status_code == 422
-    with patch.object(api._email, "_host", "smtp.example.com"), patch.object(
-        api._email, "_send_with_retry", return_value=True
+    assert (
+        c.post(
+            "/internal/send-email", json={**MAIL, "to": "nope"}, headers=TOKEN
+        ).status_code
+        == 422
+    )
+    with (
+        patch.object(api._email, "_host", "smtp.example.com"),
+        patch.object(api._email, "_send_with_retry", return_value=True),
     ):
-        assert c.post("/internal/send-email", json=MAIL, headers=TOKEN).json() == {"sent": True}
-    with patch.object(api._email, "_host", "smtp.example.com"), patch.object(
-        api._email, "_send_with_retry", return_value=False
+        assert c.post("/internal/send-email", json=MAIL, headers=TOKEN).json() == {
+            "sent": True
+        }
+    with (
+        patch.object(api._email, "_host", "smtp.example.com"),
+        patch.object(api._email, "_send_with_retry", return_value=False),
     ):
-        assert c.post("/internal/send-email", json=MAIL, headers=TOKEN).status_code == 502
+        assert (
+            c.post("/internal/send-email", json=MAIL, headers=TOKEN).status_code == 502
+        )
 
 
 # ── production guard ──────────────────────────────────────────────────
