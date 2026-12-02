@@ -65,7 +65,14 @@ def init_db():
 
 
 async def get_db():
-    """FastAPI dependency for async sessions."""
+    """FastAPI dependency for async sessions.
+
+    Use it as ``Depends(get_db, scope="function")``: with the default
+    (request) scope FastAPI sends the response before this commit runs, so a
+    notification marked read could still be read back unread by the request
+    right after, and a failed commit was never reported.
+    tests/test_api_and_health.py checks every route.
+    """
     async with AsyncSessionLocal() as session:
         try:
             yield session

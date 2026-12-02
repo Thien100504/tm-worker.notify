@@ -69,7 +69,7 @@ class EmailIn(BaseModel):
 async def delete_notifications(
     user_id: Optional[uuid.UUID] = Query(default=None),
     project_id: Optional[uuid.UUID] = Query(default=None),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Delete the notifications of a deleted user or project. This replaces the
     foreign keys that cascaded when the table lived in portal-api's database."""
@@ -154,7 +154,7 @@ async def list_notifications(
     user_id: uuid.UUID = Query(...),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     result = await db.execute(
         select(Notification)
@@ -173,7 +173,7 @@ async def list_notifications(
 )
 async def unread_count(
     user_id: uuid.UUID = Query(...),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     count = (
         await db.scalar(
@@ -195,7 +195,7 @@ async def unread_count(
 async def mark_read(
     notif_id: uuid.UUID,
     user_id: uuid.UUID = Query(...),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     result = await db.execute(
         sa_update(Notification)
@@ -216,7 +216,7 @@ async def mark_read(
 @app.patch("/notifications/read-all", dependencies=INTERNAL)
 async def mark_all_read(
     user_id: uuid.UUID = Query(...),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     result = await db.execute(
         sa_update(Notification)

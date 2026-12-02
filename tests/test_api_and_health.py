@@ -144,3 +144,25 @@ def test_api_only_mode_ignores_the_heartbeat(beat, monkeypatch):
     monkeypatch.setenv("NOTIFY_MODE", "api")
     with patch.object(healthcheck, "api_ok", return_value=True):
         assert healthcheck.main() == 0
+
+
+def test_every_route_commits_before_responding():
+    """get_db commits in its exit code; with the default (request) scope
+    FastAPI runs that after the response, and a read right after a write
+    (a notification marked read, then the list) could see the old rows."""
+    from fastapi.routing import APIRoute
+
+    def db_scopes(dependant):
+        for sub in dependant.dependencies:
+            if sub.call is api.get_db:
+                yield sub.scope
+            yield from db_scopes(sub)
+
+    scopes = [
+        (route.path, scope)
+        for route in api.app.routes
+        if isinstance(route, APIRoute)
+        for scope in db_scopes(route.dependant)
+    ]
+    assert len(scopes) >= 5
+    assert [s for s in scopes if s[1] != "function"] == []
