@@ -20,6 +20,14 @@ from senders.errors import DeliveryError
 logger = logging.getLogger(__name__)
 
 
+def mask_email(address: str) -> str:
+    """Enough of an address to tell recipients apart in the logs, not to read it."""
+    local, at, domain = str(address).rpartition("@")
+    if not at:
+        return "***"
+    return f"{local[:2]}***@{domain}"
+
+
 class EmailSender:
     """Sends notifications via SMTP email."""
 
@@ -157,7 +165,7 @@ class EmailSender:
 
                 logger.info(
                     "Email sent to %s (attempt %d)",
-                    msg["To"],
+                    mask_email(msg["To"]),
                     attempt + 1,
                 )
                 return True
@@ -167,7 +175,9 @@ class EmailSender:
                 smtplib.SMTPRecipientsRefused,
             ) as e:
                 # Wrong credentials or rejected recipient: retrying will not help
-                logger.error("Email not sent to %s: %s", msg["To"], type(e).__name__)
+                logger.error(
+                    "Email not sent to %s: %s", mask_email(msg["To"]), type(e).__name__
+                )
                 self.last_failure_permanent = True
                 return False
             except smtplib.SMTPException as e:
@@ -193,7 +203,7 @@ class EmailSender:
 
         logger.error(
             "Failed to send email to %s after %d attempts.",
-            msg["To"],
+            mask_email(msg["To"]),
             self._max_retries + 1,
         )
         return False
@@ -213,11 +223,11 @@ class EmailSender:
             self._build_email(to_email, subject, body_html, body_text)
         )
 
-    def send(self, message: dict[str, Any]) -> None:
-        """Send a notification via email."""
+    def send(self, message: dict[str, Any]) -> bool | None:
+        """Send a notification via email. False: skipped, nothing was sent."""
         if not self._host:
             logger.debug("SMTP host not configured, skipping email.")
-            return
+            return False
 
         to_email = message.get("email")
         if not to_email:
@@ -225,7 +235,7 @@ class EmailSender:
                 "No email address in message for event=%s, skipping.",
                 message.get("event"),
             )
-            return
+            return False
 
         subject = self._format_subject(message)
         body_html = self._format_html(message)

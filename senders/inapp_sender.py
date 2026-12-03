@@ -47,7 +47,7 @@ class InAppSender:
         hash_value = hashlib.sha256(dedup_data.encode()).hexdigest()
         return f"notif:dedup:{hash_value}"
 
-    def send(self, message: dict[str, Any]) -> None:
+    def send(self, message: dict[str, Any]) -> bool | None:
         event = message.get("event", "unknown")
         user_id = message.get("user_id")
 
@@ -69,7 +69,7 @@ class InAppSender:
 
         if not user_id:
             logger.warning("No user_id in message, skipping in-app notification.")
-            return
+            return False
 
         dedup_key = self._generate_dedup_key(message)
         is_new = self._redis.set(
@@ -81,7 +81,7 @@ class InAppSender:
                 event,
                 user_id,
             )
-            return
+            return False
 
         try:
             with SyncSessionLocal() as session:

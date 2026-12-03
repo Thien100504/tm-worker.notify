@@ -178,11 +178,11 @@ class TelegramSender:
         )
         return False
 
-    def send(self, message: dict[str, Any]) -> None:
-        """Send a notification via Telegram."""
+    def send(self, message: dict[str, Any]) -> bool | None:
+        """Send a notification via Telegram. False: skipped, nothing was sent."""
         if not self._bot_token:
             logger.debug("Telegram bot token not configured, skipping.")
-            return
+            return False
 
         chat_id = message.get("telegram_chat_id")
         if not chat_id:
@@ -190,7 +190,7 @@ class TelegramSender:
                 "No telegram_chat_id in message for event=%s, skipping.",
                 message.get("event"),
             )
-            return
+            return False
 
         thread_id = message.get("telegram_thread_id")
         text = self._format_message(message)
