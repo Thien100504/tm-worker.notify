@@ -171,3 +171,21 @@ def test_heartbeat_is_written_and_rescheduled(tmp_path):
     c._connection.call_later.assert_called_once_with(
         settings.HEARTBEAT_SECONDS, c._beat
     )
+
+
+class SkippingSender(FakeSender):
+    def send(self, message):
+        super().send(message)
+        return False  # e.g. no bot token: nothing was sent
+
+
+def test_a_skipped_channel_is_logged_as_skipped_not_sent(caplog):
+    inapp, tg = FakeSender(), SkippingSender()
+    c = _consumer(inapp=inapp, telegram=tg)
+    with caplog.at_level("INFO", logger="consumers.notification_consumer"):
+        _deliver(c, MSG)
+    lines = [r.getMessage() for r in caplog.records]
+    assert "Sent inapp notification for event: task.assigned" in lines
+    assert "Skipped telegram notification for event: task.assigned" in lines
+    assert not any(line.startswith("Sent telegram") for line in lines)
+    c._channel.basic_ack.assert_called_once_with(delivery_tag=7)

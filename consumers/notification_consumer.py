@@ -212,9 +212,14 @@ class NotificationConsumer:
                 continue
             external = channel_name in ("email", "telegram")
             try:
-                sender.send(with_display_fields(message) if external else message)
+                sent = sender.send(
+                    with_display_fields(message) if external else message
+                )
+                # False: the sender had nothing to do (no token or SMTP host, no
+                # chat id or address, a duplicate); logging "Sent" hid that
                 logger.info(
-                    "Sent %s notification for event: %s",
+                    "%s %s notification for event: %s",
+                    "Skipped" if sent is False else "Sent",
                     channel_name,
                     message.get("event"),
                 )
