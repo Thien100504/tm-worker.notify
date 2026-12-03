@@ -164,3 +164,30 @@ def test_not_saved_means_not_marked_as_sent():
     with patch("senders.inapp_sender.SyncSessionLocal", return_value=_session()):
         s.send(NOTE)
     assert len(s._redis.keys) == 1
+
+
+# ── what a skip and the logs say ──────────────────────────────────────
+
+
+def test_unconfigured_senders_say_they_skipped():
+    tg = TelegramSender()
+    tg._bot_token = ""
+    assert tg.send({"event": "task.assigned", "telegram_chat_id": "-1"}) is False
+    mail = EmailSender()
+    mail._host = ""
+    assert mail.send(MAIL) is False
+    assert _email().send({"event": "task.assigned"}) is False  # no address
+
+
+def test_email_logs_mask_the_address(caplog):
+    from senders.email_sender import mask_email
+
+    assert mask_email("lan@example.com") == "la***@example.com"
+    assert mask_email("not-an-address") == "***"
+    with (
+        caplog.at_level("INFO", logger="senders.email_sender"),
+        patch("senders.email_sender.smtplib.SMTP"),
+    ):
+        _email().send(MAIL)
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "la***@example.com" in text and "lan@example.com" not in text
