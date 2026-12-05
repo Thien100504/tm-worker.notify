@@ -1,6 +1,7 @@
 """Internal API (token, cleanup, email), production guard, healthcheck."""
 
 import time
+from datetime import datetime, timedelta, timezone
 import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -166,3 +167,88 @@ def test_every_route_commits_before_responding():
     ]
     assert len(scopes) >= 5
     assert [s for s in scopes if s[1] != "function"] == []
+
+
+class PageDB:
+    """Answers the three queries of GET /notifications in order."""
+
+    def __init__(self, rows, total, per_type):
+        self.rows, self.total, self.per_type = rows, total, per_type
+        self.sql = []
+
+    async def scalar(self, stmt):
+        self.sql.append(str(stmt))
+        return self.total
+
+    async def execute(self, stmt):
+        self.sql.append(str(stmt))
+        if "GROUP BY" in str(stmt):
+            return SimpleNamespace(all=lambda: self.per_type)
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: self.rows))
+
+
+def _row(minutes_ago):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        title="T",
+        type="info",
+        entity_type="task",
+        is_read=False,
+        created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+    )
+
+
+@pytest.fixture
+def paged():
+    def make(rows, total=41, per_type=(("task", 30), ("sprint", 11), (None, 2))):
+        db = PageDB(rows, total, list(per_type))
+
+        async def fake_db():
+            yield db
+
+        api.app.dependency_overrides[api.get_db] = fake_db
+        return TestClient(api.app), db
+
+    yield make
+    api.app.dependency_overrides.clear()
+
+
+def test_notifications_are_paged_by_cursor_with_filters_and_counts(paged):
+    rows = [_row(1), _row(2), _row(3)]  # limit + 1 rows: there is a next page
+    c, db = paged(rows)
+    uid = uuid.uuid4()
+    r = c.get(
+        f"/notifications?user_id={uid}&limit=2&unread_only=true&entity_type=task",
+        headers=TOKEN,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["items"]) == 2 and body["total"] == 41
+    assert body["counts"] == {"task": 30, "sprint": 11, "other": 2}
+    for sql in db.sql[:2]:  # the count and the page
+        assert "is_read" in sql and "entity_type" in sql
+    assert "LIMIT" in db.sql[1] and "OFFSET" not in db.sql[1]
+    # the cursor is the last row shown: the next request starts after it
+    at, nid = api._decode_cursor(body["next_cursor"])
+    assert nid == rows[1].id and at == rows[1].created_at
+    c.get(
+        f"/notifications?user_id={uid}&limit=2&cursor={body['next_cursor']}",
+        headers=TOKEN,
+    )
+    assert "(notifications.created_at, notifications.id) <" in db.sql[4]
+
+
+def test_the_last_page_has_no_cursor_and_bad_input_is_refused(paged):
+    c, _ = paged([_row(1)])
+    uid = uuid.uuid4()
+    r = c.get(f"/notifications?user_id={uid}&limit=2", headers=TOKEN)
+    assert r.json()["next_cursor"] is None
+    assert c.get(f"/notifications?user_id={uid}").status_code == 401
+    assert (
+        c.get(f"/notifications?user_id={uid}&limit=500", headers=TOKEN).status_code
+        == 422
+    )
+    assert (
+        c.get(f"/notifications?user_id={uid}&cursor=nope", headers=TOKEN).status_code
+        == 422
+    )

@@ -9,12 +9,13 @@ Endpoints:
   DELETE /internal/notifications?user_id=|project_id=  cleanup after a deletion
   GET  /internal/email/status                       is SMTP configured?
   POST /internal/send-email                         send one email portal-api wrote
-  GET  /notifications?user_id=...&limit=50&offset=0
+  GET  /notifications?user_id=...&limit=20[&cursor=...][&unread_only=true][&entity_type=task]
   GET  /notifications/unread-count?user_id=...
   PATCH /notifications/{id}/read?user_id=...
   PATCH /notifications/read-all?user_id=...
 """
 
+import base64
 import logging
 import secrets
 import uuid
@@ -24,7 +25,7 @@ from typing import List, Optional
 from fastapi import FastAPI, Depends, Header, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, select, func, update as sa_update
+from sqlalchemy import delete, select, func, tuple_, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
@@ -142,28 +143,83 @@ class UnreadCountResponse(BaseModel):
     count: int
 
 
+class NotificationPage(BaseModel):
+    """One page of a user's notifications, newest first.
+
+    `next_cursor` fetches the page after this one (None on the last page).
+    `total` counts every notification under the filter; `counts` counts all of
+    the user's notifications per entity_type, for the filter chips."""
+
+    items: List[NotificationResponse]
+    next_cursor: Optional[str] = None
+    total: int
+    counts: dict[str, int]
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "notification"}
 
 
-@app.get(
-    "/notifications", response_model=List[NotificationResponse], dependencies=INTERNAL
-)
+def _encode_cursor(n: Notification) -> str:
+    raw = f"{n.created_at.isoformat()}|{n.id}"
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+        at, nid = raw.split("|", 1)
+        return datetime.fromisoformat(at), uuid.UUID(nid)
+    except Exception:
+        raise HTTPException(status_code=422, detail="invalid cursor")
+
+
+@app.get("/notifications", response_model=NotificationPage, dependencies=INTERNAL)
 async def list_notifications(
     user_id: uuid.UUID = Query(...),
-    limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    cursor: Optional[str] = Query(default=None, max_length=200),
+    unread_only: bool = Query(default=False),
+    entity_type: Optional[str] = Query(default=None, max_length=50),
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
+    """Keyset paging (newest first, ties by id): a notification arriving
+    between two requests does not shift the next page, as an offset would."""
+    mine = Notification.user_id == str(user_id)
+    conds = [mine]
+    if unread_only:
+        conds.append(Notification.is_read.is_(False))
+    if entity_type:
+        conds.append(Notification.entity_type == entity_type)
+    total = await db.scalar(select(func.count(Notification.id)).where(*conds)) or 0
+    page_conds = list(conds)
+    if cursor:
+        at, nid = _decode_cursor(cursor)
+        page_conds.append(
+            tuple_(Notification.created_at, Notification.id) < tuple_(at, nid)
+        )
     result = await db.execute(
         select(Notification)
-        .where(Notification.user_id == str(user_id))
-        .order_by(Notification.created_at.desc())
-        .limit(limit)
-        .offset(offset)
+        .where(*page_conds)
+        .order_by(Notification.created_at.desc(), Notification.id.desc())
+        .limit(limit + 1)
     )
-    return list(result.scalars().all())
+    rows = list(result.scalars().all())
+    more = len(rows) > limit
+    rows = rows[:limit]
+    per_type = await db.execute(
+        select(Notification.entity_type, func.count(Notification.id))
+        .where(mine)
+        .group_by(Notification.entity_type)
+    )
+    counts = {(t or "other"): n for t, n in per_type.all()}
+    return NotificationPage(
+        items=rows,
+        next_cursor=_encode_cursor(rows[-1]) if more and rows else None,
+        total=total,
+        counts=counts,
+    )
 
 
 @app.get(
