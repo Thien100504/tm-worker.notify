@@ -166,3 +166,68 @@ def test_every_route_commits_before_responding():
     ]
     assert len(scopes) >= 5
     assert [s for s in scopes if s[1] != "function"] == []
+
+
+class PageDB:
+    """Answers the three queries of /notifications/page in order."""
+
+    def __init__(self, rows, total, per_type):
+        self.rows, self.total, self.per_type = rows, total, per_type
+        self.sql = []
+
+    async def scalar(self, stmt):
+        self.sql.append(str(stmt))
+        return self.total
+
+    async def execute(self, stmt):
+        self.sql.append(str(stmt))
+        if "GROUP BY" in str(stmt):
+            return SimpleNamespace(all=lambda: self.per_type)
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: self.rows))
+
+
+def test_notification_page_filters_and_counts():
+    row = SimpleNamespace(
+        id=uuid.uuid4(),
+        title="T",
+        type="info",
+        entity_type="task",
+        is_read=False,
+        created_at=datetime_now(),
+    )
+    db = PageDB([row], 41, [("task", 30), ("sprint", 11), (None, 2)])
+
+    async def fake_db():
+        yield db
+
+    api.app.dependency_overrides[api.get_db] = fake_db
+    try:
+        c = TestClient(api.app)
+        uid = uuid.uuid4()
+        r = c.get(
+            f"/notifications/page?user_id={uid}&limit=20&offset=20&unread_only=true&entity_type=task",
+            headers=TOKEN,
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["total"] == 41 and len(body["items"]) == 1
+        assert body["counts"] == {"task": 30, "sprint": 11, "other": 2}
+        count_sql, page_sql = db.sql[0], db.sql[1]
+        for sql in (count_sql, page_sql):
+            assert "is_read" in sql and "entity_type" in sql
+        assert "LIMIT" in page_sql and "OFFSET" in page_sql
+        assert c.get(f"/notifications/page?user_id={uid}").status_code == 401
+        assert (
+            c.get(
+                f"/notifications/page?user_id={uid}&limit=500", headers=TOKEN
+            ).status_code
+            == 422
+        )
+    finally:
+        api.app.dependency_overrides.clear()
+
+
+def datetime_now():
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc)

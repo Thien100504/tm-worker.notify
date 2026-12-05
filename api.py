@@ -10,6 +10,7 @@ Endpoints:
   GET  /internal/email/status                       is SMTP configured?
   POST /internal/send-email                         send one email portal-api wrote
   GET  /notifications?user_id=...&limit=50&offset=0
+  GET  /notifications/page?user_id=...&limit=20&offset=0[&unread_only=true][&entity_type=task]
   GET  /notifications/unread-count?user_id=...
   PATCH /notifications/{id}/read?user_id=...
   PATCH /notifications/read-all?user_id=...
@@ -142,6 +143,16 @@ class UnreadCountResponse(BaseModel):
     count: int
 
 
+class NotificationPage(BaseModel):
+    """One page of a user's notifications. `total` counts the rows of every
+    page under the filter; `counts` counts every notification of the user,
+    per entity_type, for the filter chips."""
+
+    items: List[NotificationResponse]
+    total: int
+    counts: dict[str, int]
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "notification"}
@@ -164,6 +175,40 @@ async def list_notifications(
         .offset(offset)
     )
     return list(result.scalars().all())
+
+
+@app.get("/notifications/page", response_model=NotificationPage, dependencies=INTERNAL)
+async def page_notifications(
+    user_id: uuid.UUID = Query(...),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    unread_only: bool = Query(default=False),
+    entity_type: Optional[str] = Query(default=None, max_length=50),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    mine = Notification.user_id == str(user_id)
+    conds = [mine]
+    if unread_only:
+        conds.append(Notification.is_read.is_(False))
+    if entity_type:
+        conds.append(Notification.entity_type == entity_type)
+    total = await db.scalar(select(func.count(Notification.id)).where(*conds)) or 0
+    result = await db.execute(
+        select(Notification)
+        .where(*conds)
+        .order_by(Notification.created_at.desc(), Notification.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    per_type = await db.execute(
+        select(Notification.entity_type, func.count(Notification.id))
+        .where(mine)
+        .group_by(Notification.entity_type)
+    )
+    counts = {(t or "other"): n for t, n in per_type.all()}
+    return NotificationPage(
+        items=list(result.scalars().all()), total=total, counts=counts
+    )
 
 
 @app.get(
