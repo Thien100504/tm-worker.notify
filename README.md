@@ -65,3 +65,7 @@ GitHub Actions (`.github/workflows/ci.yml`): Lint, Format, Modules import, Tests
 and Security; the image (`ghcr.io/thien100504/tm-worker.notify`) is built for
 amd64 and arm64 on native runners once they pass, and tagged on `main` and on
 version tags.
+
+## License
+
+[MIT](LICENSE) © 2026 Võ Minh Thiện
